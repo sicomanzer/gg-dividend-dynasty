@@ -174,6 +174,9 @@ def get_historical_financials(symbol):
         
         divs_yearly = ticker.dividends.resample('Y').sum()
         
+        # EPS (Basic EPS)
+        eps = fin['Basic EPS'] if 'Basic EPS' in fin.columns else pd.Series()
+
         # Calculate CAGR (Net Income)
         cagr = 0
         if len(net_income) >= 2:
@@ -189,7 +192,10 @@ def get_historical_financials(symbol):
             'cagr': cagr,
             'free_cash_flow': free_cash_flow,
             'gross_margin': gross_margin,
-            'net_margin': net_margin
+            'net_margin': net_margin,
+            'total_revenue': total_revenue,
+            'op_cash_flow': op_cash_flow,
+            'eps': eps
         }
     except Exception as e:
         print(f"Error fetching history for {symbol}: {e}")
@@ -363,3 +369,65 @@ def get_valuation_history(symbol):
     except Exception as e:
         print(f"Error fetching valuation history for {symbol}: {e}")
         return None
+
+def get_red_flags(symbol):
+    """
+    Checks for financial red flags:
+    1. Accounts Receivable growing faster than Sales
+    2. Inventory growing faster than Sales
+    """
+    try:
+        ticker = yf.Ticker(symbol)
+        
+        # We need Income Statement (Sales) and Balance Sheet (AR, Inventory)
+        ins = ticker.financials.T.sort_index()
+        bs = ticker.balance_sheet.T.sort_index()
+        
+        if len(ins) < 2 or len(bs) < 2:
+            return None # Not enough data
+            
+        # Get last 2 years
+        curr_idx = ins.index[-1]
+        prior_idx = ins.index[-2]
+        
+        flags = []
+        
+        # --- Data Prep ---
+        sales_curr = ins.loc[curr_idx, 'Total Revenue'] if 'Total Revenue' in ins.columns else 0
+        sales_prior = ins.loc[prior_idx, 'Total Revenue'] if 'Total Revenue' in ins.columns else 0
+        
+        ar_curr = bs.loc[curr_idx, 'Accounts Receivable'] if 'Accounts Receivable' in bs.columns else (bs.loc[curr_idx, 'Receivables'] if 'Receivables' in bs.columns else 0)
+        ar_prior = bs.loc[prior_idx, 'Accounts Receivable'] if 'Accounts Receivable' in bs.columns else (bs.loc[prior_idx, 'Receivables'] if 'Receivables' in bs.columns else 0)
+        
+        inv_curr = bs.loc[curr_idx, 'Inventory'] if 'Inventory' in bs.columns else 0
+        inv_prior = bs.loc[prior_idx, 'Inventory'] if 'Inventory' in bs.columns else 0
+        
+        # --- Calculations ---
+        # Sales Growth
+        sales_growth = (sales_curr - sales_prior) / sales_prior if sales_prior > 0 else 0
+        
+        # 1. AR Growth vs Sales Growth
+        if ar_prior > 0:
+            ar_growth = (ar_curr - ar_prior) / ar_prior
+            if ar_growth > sales_growth + 0.10: # Threshold: AR grows 10% faster than sales
+                flags.append({
+                    'type': 'AR vs Sales',
+                    'msg': f"Warning: Accounts Receivable grew {ar_growth*100:.1f}%, faster than Sales {sales_growth*100:.1f}%",
+                    'severity': 'high'
+                })
+                
+        # 2. Inventory Growth vs Sales Growth
+        if inv_prior > 0:
+            inv_growth = (inv_curr - inv_prior) / inv_prior
+            if inv_growth > sales_growth + 0.10:
+                flags.append({
+                    'type': 'Inventory vs Sales',
+                    'msg': f"Warning: Inventory grew {inv_growth*100:.1f}%, faster than Sales {sales_growth*100:.1f}%",
+                    'severity': 'medium'
+                })
+                
+        return flags
+        
+    except Exception as e:
+        print(f"Error checking red flags for {symbol}: {e}")
+        return []

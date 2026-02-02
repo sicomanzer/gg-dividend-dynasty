@@ -323,6 +323,36 @@ try:
                 
                 # Fetch Valuation Bands
                 val_bands = data_engine.get_valuation_history(selected_stock)
+                
+                # Fetch Red Flags
+                red_flags = data_engine.get_red_flags(selected_stock)
+            
+            # --- One-Page Summary Header ---
+            st.markdown(f"### 📄 {selected_stock} Factsheet Summary")
+            
+            # Factsheet Snapshot Banner
+            fs_col1, fs_col2, fs_col3 = st.columns(3)
+            with fs_col1:
+                st.metric("Magic Rank", f"#{stock_data['MF_Rank']:.0f}")
+            with fs_col2:
+                if f_score_val is not None:
+                     st.metric("F-Score (Quality)", f"{f_score_val}/9", delta="Strong" if f_score_val >= 7 else "Weak" if f_score_val <= 4 else "Moderate")
+                else:
+                    st.metric("F-Score", "N/A")
+            with fs_col3:
+                # Use pre-calculated MOS from table or recalculate based on custom? 
+                # Use table MOS for initial snapshot
+                mos_table = stock_data.get('MOS %', -999)
+                if mos_table > -900:
+                    st.metric("MOS % (Table)", f"{mos_table:.1f}%", delta="Undervalued" if mos_table > 0 else "Overvalued")
+                else:
+                    st.metric("MOS %", "N/A")
+
+            # Red Flags Alert (Top Priority)
+            if red_flags:
+                with st.expander("⚠️ Financial Red Flags Detected!", expanded=True):
+                    for flag in red_flags:
+                        st.error(f"**{flag['type']}**: {flag['msg']}")
             
             col_calc_1, col_calc_2 = st.columns([1, 2])
             
@@ -418,53 +448,45 @@ try:
                     st.markdown("---")
                     st.latex(r"P = \frac{D \times (1 + G)}{(K - G)}")
                     st.write(f"Calculation: {current_div:.2f} × (1 + {custom_g:.2f}) / ({custom_k:.2f} - {custom_g:.2f})")
+                    
+                    # --- Sensitivity Analysis Matrix ---
+                    st.markdown("#### 🎯 Sensitivity Analysis (G vs K)")
+                    st.caption("Intrinsic Value under different Growth (G) and Required Rate (K) scenarios")
+                    
+                    # Create ranges
+                    g_range = [custom_g - 0.01, custom_g, custom_g + 0.01]
+                    k_range = [custom_k - 0.01, custom_k, custom_k + 0.01]
+                    
+                    matrix_data = {}
+                    for g_val in g_range:
+                        col_name = f"G={g_val*100:.1f}%"
+                        col_values = []
+                        for k_val in k_range:
+                            if k_val > g_val:
+                                val = data_engine.calculate_ddm(current_price, current_div, g_val, k_val)
+                                col_values.append(val)
+                            else:
+                                col_values.append(0) # Invalid
+                        matrix_data[col_name] = col_values
+                        
+                    sensitivity_df = pd.DataFrame(matrix_data, index=[f"K={k*100:.1f}%" for k in k_range])
+                    
+                    # Highlight the center cell (Current Assumption)
+                    def highlight_center(x):
+                        df1 = pd.DataFrame('', index=x.index, columns=x.columns)
+                        # The center is the 2nd row, 2nd column
+                        df1.iloc[1, 1] = 'background-color: #d1e7dd; color: #0f5132; font-weight: bold'
+                        return df1
+                        
+                    st.dataframe(
+                        sensitivity_df.style.apply(highlight_center, axis=None).format("฿{:.2f}"),
+                        use_container_width=True
+                    )
+
                 else:
                     st.error("Error: K must be greater than G")
                     
-                # Charts
-                if history:
-                    st.markdown("##### 📊 5-Year Trends (Deep Dive)")
-                    tab1, tab2, tab3, tab4, tab5 = st.tabs(["Net Income", "Dividends", "Free Cash Flow", "Margins %", "Valuation Bands"])
-                    
-                    with tab1:
-                        st.caption("กำไรสุทธิ (Net Income)")
-                        if not history['net_income'].empty:
-                            st.bar_chart(history['net_income'], color="#2196F3")
-                        else:
-                            st.write("No Data")
-                    
-                    with tab2:
-                        st.caption("เงินปันผลจ่าย (Dividends Paid)")
-                        if not history['dividends'].empty:
-                            st.bar_chart(history['dividends'], color="#4CAF50")
-                        else:
-                            st.write("No Data")
-                            
-                    with tab3:
-                        st.caption("กระแสเงินสดอิสระ (Operating CF - CapEx)")
-                        if 'free_cash_flow' in history and not history['free_cash_flow'].empty:
-                            st.bar_chart(history['free_cash_flow'], color="#FFC107") # Amber for Cash
-                        else:
-                            st.write("No Data")
-                            
-                    with tab4:
-                        st.caption("อัตรากำไร (Gross vs Net Margin)")
-                        if 'gross_margin' in history and not history['gross_margin'].empty:
-                            margin_df = pd.DataFrame({
-                                'Gross Margin %': history['gross_margin'],
-                                'Net Margin %': history['net_margin']
-                            })
-                            st.line_chart(margin_df)
-                        else:
-                            st.write("No Data")
-                            
-                    with tab5:
-                        st.caption("Price vs Historical P/E Bands (10x, 15x, 20x)")
-                        if val_bands is not None and not val_bands.empty:
-                            st.line_chart(val_bands[['Price', 'PE_10', 'PE_15', 'PE_20']], color=["#000000", "#4CAF50", "#FFC107", "#F44336"])
-                            st.caption("Black: Price | Green: PE 10x | Yellow: PE 15x | Red: PE 20x")
-                        else:
-                            st.warning("Cannot generate P/E Bands (Missing Historical EPS or Price)")
+
 
 except Exception as e:
     st.error(f"An error occurred: {e}")
